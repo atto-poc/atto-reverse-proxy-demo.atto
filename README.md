@@ -22,9 +22,9 @@ Examples should document their dependencies, expected output, negative/error cas
 
 ## Status
 
-This README describes the demonstration's intended purpose. Current executable coverage and feature support should be verified against code and CI.
+`src/serve_reverse.ores` is a separate **experimental** Java/Graal HTTP/1.1 entrypoint. It reads the YAML path from `ores_proxy_conf_yaml` exactly once, accepts only loopback port 8080, matches routes, and applies declarative `deny` / `require_header` middleware. The bounded 100-actor demonstration budget is split between a statically trusted local `HelloV1` actor pool and the unavailable-upstream pool. Only the exact trusted registry entry `hello-v1` may dispatch locally and return 200; arbitrary actor targets and all external HTTP upstreams remain unavailable/501 because there is no safe status/header/binary-stream-preserving upstream client. It does not forward any request off-process.
 
-## AttoLang ecosystem
+`tests/ingress_tcp_smoke.ores` is a **native Oreslang** TCP test client for the older ingress-only paths. `tests/actor_ingress_tcp_smoke.ores` separately covers the local actor-service candidate (200 local actor, 501 external upstream, 403 denied) while the experimental ingress is listening. Neither TCP client is executed by CI today. The application and test client both require explicitly scoped Oreslang network capabilities. These tests have not yet been executed on the current PR head; treat the 400 path test as an open semantic gate until real wire evidence exists.
 
 `src/proxy_wire.ores`, `src/header_policy.ores`, `tests/wire_contract.ores`, and `tests/header_policy_contract.ores` define further strict HTTP request-target and safe-header predicates with separate native Oreslang contract tests. They do **not** implement full HTTP parsing or copying and never grant outbound network authority. Read `docs/WIRE_AND_INGRESS.md` for the release blockers.
 
