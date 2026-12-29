@@ -13,20 +13,7 @@ The native contracts workflow is ID `393589123`, with required job
 with required job `actor-ingress`. Both require a trusted
 `self-hosted, linux, x64, oreslang-jdk25` runner.
 
-Run `ci/verify_runner_execution.py` on independently retrieved *raw* REST
-JSON from GitHub, not PR text, copied check names, synthetic fixtures,
-or self-reported workflow output:
-
-```sh
-gh api repos/ores-truffle-oreslang/oreslang-reverse-proxy-demo.ores/pulls/11 > /tmp/reverse-pr.json
-gh api repos/ores-truffle-oreslang/oreslang-reverse-proxy-demo.ores/actions/runs/RUN_ID > /tmp/reverse-run.json
-gh api repos/ores-truffle-oreslang/oreslang-reverse-proxy-demo.ores/actions/runs/RUN_ID/jobs?per_page=100 > /tmp/reverse-jobs.json
-python3 -I ci/verify_runner_execution.py \
-  --pr-json /tmp/reverse-pr.json \
-  --run-json /tmp/reverse-run.json --jobs-json /tmp/reverse-jobs.json \
-  --profile wire --expected-head aa88404cc08ec6092a93e42d2d8e9a58970c755a \
-  --expected-run-id RUN_ID
-```
+The former Python checker (`ci/verify_runner_execution.py`) was removed when main retired the PR-head native workflow and banned Python tooling; its profiles were bound to the pre-migration repository ID and workflow step names. The fail-closed principles below still apply: verify exact source SHA, numeric repository ID, immutable workflow ID, matching run/job/attempt, successful assigned runner and all reviewed mandatory step names with non-skipped success, from independently retrieved raw REST JSON — never from PR text or self-reported output.
 
 For native contracts, change `--profile wire` to `--profile native`
 and use its *own* run ID. Do not combine acceptance across runs.
@@ -106,37 +93,4 @@ not generate a release-approval receipt; it only reports API-level step
 execution metadata, and a live JDK25 compiler digest/tree check still requires
 independent job-log inspection.
 
-`ci/test_runner_execution.py` contains **33 synthetic unittest methods**.
-Local verification on the reviewed branch passed 33/33, and tested Git
-blob SHA readback matched:
-- `ci/verify_runner_execution.py`: `a8c31e08f477d0fe0edf3862804e9f00f82d0360`.
-- `ci/test_runner_execution.py`: `f6b690572fec7275b96a3802cc18b4f765635783`.
-
-The source-free workflow's pull-request and push filters now include the
-actor-ingress base and the review branch, so the tests are eligible for CI.
-However, the first new source-free execution [run 41234501457](https://github.com/ores-truffle-oreslang/oreslang-reverse-proxy-demo.ores/actions/runs/41234501457)
-was **failure with zero executed steps and `runner_id=0`**. Workflow
-eligibility is not a running runner. Leave the CI gate blocked.
-
-Both this repository and `oreslang-source.java` currently report
-`main.protected=false`; the Java V3 mirroring policy therefore denies
-source-bearing export, and **no proxy-specific approved private source
-carrier exists**. Do not weaken the original repository-ID guard in
-`native-contracts.yml` or `actor-ingress-wire.yml` to force an
-unapproved cross-org execution.
-
-### Further fail-closed admission hardening
-
-The evidence checker rejects malformed PR snapshots, step objects, and runner
-label arrays with a controlled `UNEXECUTED_OR_UNVERIFIED` verdict instead of
-unhandled exceptions. A reviewed run must include **all 30 native job steps**
-or **all 4 real-wire job steps** in workflow order; a subset is insufficient
-even if GitHub reports the job completed. The 33 local synthetic tests
-exercise missing required intermediate steps as well as the earlier runner,
-head SHA, PR linkage, and pagination negatives.
-
-An executing workflow still needs an **independent immutable workflow-blob
-readback** and the actual job logs, because GitHub's success and step names
-alone do not prove the compiler binary digest, unmodified script bodies, or
-native guest semantics. PR #33 is a review-only change and does not authorize
-cross-organization source export or waive source `main` protection.
+The former Python test suite was removed with the checker above.
