@@ -249,8 +249,8 @@ for side in forward reverse; do
 done
 /bin/bash "$root/ci/test-evidence-mutation-sensitivity.sh" reverse
 /bin/bash "$root/ci/test-trusted-workflow-static-admission.sh" reverse
-# Native workflow YAML must pass a real AST policy before any review promotion.
-# Missing Ruby/Psych fails closed; this remains source-free and NOT release proof.
+/bin/bash "$root/ci/test-trusted-workflow-blob.sh" reverse
+# AST semantics must match approved privileged workflow structure.
 /usr/bin/ruby -c "$root/ci/trusted-workflow-yaml-contract.rb" >/dev/null
 /usr/bin/ruby -c "$root/ci/test-trusted-workflow-yaml-contract.rb" >/dev/null
 /usr/bin/ruby "$root/ci/trusted-workflow-yaml-contract.rb" "$root/.github/workflows/trusted-frozen-reverse-native.yml" reverse
