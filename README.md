@@ -16,7 +16,14 @@ Reverse proxy routing, forwarding, and connection lifecycle.
 
 Inspect the checked-in source, project manifest, and workflows for supported compiler backends and actual run commands. Source files use the intended `.atto` extension for AttoLang; backend support must be confirmed rather than presumed.
 
+The typed HTTP header enum refactor is staged in `src/header_policy.ores`.
+See [the header-enum design and release gates](docs/HTTP_HEADER_ENUM.md);
+nominal enum compiler support is still unverified and this is not a release.
+
+## Native verification gate
+
 ## Expected verification
+
 
 Examples should document their dependencies, expected output, negative/error cases, and exact compiler/runtime versions used to verify execution. Host-side tests do not establish AttoLang guest execution.
 

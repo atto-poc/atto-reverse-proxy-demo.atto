@@ -45,8 +45,13 @@ pub routine main(): int {
   if middleware_manifest.bind(rt borrow now, "actor", "gate,gate").is_ok(); then
     stdio.println("FAIL repeated middleware in chain"); return 1;
   fi
-
-  // A require_header plan must never treat header injection or malformed
+// Invalid headers must never satisfy a pinned middleware manifest.
+  if old_plan.permitted("x-auth", "present\\r\\nInjected: 1") ||
+    old_plan.permitted("X-AUTH", "present") ||
+    old_plan.permitted("x-auth", "present\\tunsafe") ||
+    old_plan.permitted("x:auth", "present"); then
+    stdio.println("FAIL invalid middleware header admitted"); return 1;
+// A require_header plan must never treat header injection or malformed
   // field names as a satisfied authentication/authorization gate.
   val String guarded_yaml = document.replace_literal(
     "kind: trace\n", "kind: require_header\n    header: x-auth-token\n");
@@ -67,6 +72,7 @@ pub routine main(): int {
     guarded_plan.permitted("x-auth-token", "valid\tforged"); then
     stdio.println("FAIL malformed require_header admitted by pinned manifest");
     return 1;
+
   fi
   stdio.println("PASS reverse generation-pinned route/actor middleware manifests");
   return 0;
