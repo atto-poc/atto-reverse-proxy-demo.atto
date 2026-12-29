@@ -31,8 +31,6 @@ jobs:
           "$tmp/flags_tests"
           rustc --edition=2021 -D warnings ci/flags_contract.rs -o "$tmp/flags_contract"
           "$tmp/flags_contract" .cli-flags.toml
-      - name: Validate reverse-proxy example stays loopback and protected
-
       - name: Run source-free adverse configuration fixtures
 
         shell: bash
