@@ -27,9 +27,31 @@ launches `src/serve_reverse.ores` in a subprocess on
 separate native Oreslang client. The client checks:
 - HTTP 200 for the allowlisted statically compiled local Oreslang actor service, plus a separate streaming actor response with chunked HTTP/1.1 transfer framing, no conflicting Content-Length, both text body stages in order, and a terminal zero-length chunk
 - HTTP 501 for an admitted but unimplemented outbound HTTP upstream
+- HTTP 405 with an empty response body for HEAD on local actor and fallback upstream routes, before route or actor dispatch; the demo has no proven HEAD metadata/response-body suppression contract
+- Raw-framing negative vectors (zero/empty Content-Length, conflicting duplicate Content-Length, Content-Length plus Transfer-Encoding, duplicate Host, mixed-case Transfer-Encoding) require HTTP 400 or a transport-initiated close, **never** local actor dispatch; a subsequent clean GET must still receive HTTP 200. The guest's scalar `exchange.header()` cannot itself validate duplicate raw fields, so these remain transport-level acceptance requirements until native execution proves them
+- HTTP 400, or transport-initiated connection close, for actor GET requests declaring `Content-Length: 1` or `Transfer-Encoding: chunked`; source-level body-framing denial runs before route selection and actor dispatch
 - HTTP 403 when the configured presence-check middleware fails
 - HTTP 400 for a percent-encoded noncanonical traversal target and HTTP 404 for an unconfigured route, each tested through a separate loopback TCP connection
 - Four clients that send a complete streaming request and immediately close their TCP connections, followed by a fresh local actor-service request that must still return HTTP 200
+
+The trusted-native wire workflow is prepared to check fixed
+`ORES_PROXY_TEST_DISPATCH_*` markers immediately before supervisor
+handoff and separate `ORES_PROXY_TEST_CLAIM_*` markers emitted inside each
+actor's receive handler **after** `http.claim`. Exactly three Hello
+dispatches and three Hello claims, plus one fallback dispatch and one fallback
+claim, are required. Streaming dispatches may range from one to five; at
+least one stream must be claimed, and claims cannot exceed dispatches because
+four abandoned streaming clients can cancel before actor claim. Unknown
+receipt markers, extra/missing claims, symlinked logs, and logs over 1 MiB
+are rejected by a source-free verifier with **24 synthetic test cases**.
+The verifier also rejects an actor claim appearing before its corresponding
+supervisor dispatch in the observed log, even if final counts match. This is
+a log-order invariant, not a unique-request or cancellation proof.
+
+**Markers prove the code reached the point after claim if the native job
+actually runs and produces the receipts. They do not prove task retirement,
+response teardown, quiescence, or physical resource reclamation. No native
+guest execution has yet been verified.**
 
 The disconnect sequence is **listener survivability evidence only** if it executes: it cannot prove that the abandoned stream's task was cancelled at a specific linearization point or that a receiver/state loan was physically retired. Those claims require actor-local continuation accounting, an observable quiescence barrier, scheduler/task-retirement instrumentation, and explicit bounded-retirement tests; none is present in this fixture.
 
