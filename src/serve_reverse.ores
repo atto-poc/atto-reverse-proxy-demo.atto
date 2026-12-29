@@ -15,6 +15,16 @@ import module service_bindings from "./service_bindings";
 define isoactor UpstreamUnavailable as
   receive(ActorMail<String> mail): void {
     val exchange = http.claim(mail.value);
+    if !exchange.dispatch_receipt_valid(
+      "UpstreamUnavailable", "upstream-unavailable",
+      "proxy-local-no-net", 1); then
+      await exchange.respond(503, "text/plain; charset=utf-8",
+        "Invalid actor dispatch receipt");
+      return;
+    fi
+    exchange.set_header("X-Oreslang-Dispatch-Receipt", "verified");
+    // Actor-side marker: only emitted after the single-use exchange claim.
+    stdio.println("ORES_PROXY_TEST_CLAIM_FALLBACK");
     await exchange.respond(501, "text/plain; charset=utf-8",
       "Upstream forwarding unavailable in this runtime");
     return;
@@ -26,6 +36,15 @@ end
 define isoactor HelloV1 as
   receive(ActorMail<String> mail): void {
     val exchange = http.claim(mail.value);
+    if !exchange.dispatch_receipt_valid(
+      "HelloV1", "greeting", "proxy-local-no-net", 1); then
+      await exchange.respond(503, "text/plain; charset=utf-8",
+        "Invalid actor dispatch receipt");
+      return;
+    fi
+    exchange.set_header("X-Oreslang-Dispatch-Receipt", "verified");
+    // Actor-side marker: only emitted after the single-use exchange claim.
+    stdio.println("ORES_PROXY_TEST_CLAIM_HELLO");
     await exchange.respond(200, "text/plain; charset=utf-8",
       "hello from native Oreslang actor service");
     return;
@@ -37,6 +56,15 @@ end
 define isoactor StreamV1 as
   receive(ActorMail<String> mail): void {
     val exchange = http.claim(mail.value);
+    if !exchange.dispatch_receipt_valid(
+      "StreamV1", "streaming", "proxy-local-no-net", 1); then
+      await exchange.respond(503, "text/plain; charset=utf-8",
+        "Invalid actor dispatch receipt");
+      return;
+    fi
+    exchange.set_header("X-Oreslang-Dispatch-Receipt", "verified");
+    // Actor-side marker: only emitted after the single-use exchange claim.
+    stdio.println("ORES_PROXY_TEST_CLAIM_STREAM");
     await exchange.start(200, "text/plain; charset=utf-8");
     await exchange.write("stage-one\n");
     await exchange.write("stage-two\n");
@@ -93,14 +121,34 @@ pub async routine main(): int {
 
   // Exactly 100 maximum lazily created reusable actors across three pools.
   // This is separate from transport admission and the carrier-thread budget.
-  val unavailable = http.handler("UpstreamUnavailable").pooled(25);
-  val hello = http.handler("HelloV1").pooled(50);
-  val stream = http.handler("StreamV1").pooled(25);
+  val unavailable_handler = http.handler("UpstreamUnavailable");
+  val unavailable_scoped = unavailable_handler.scoped(
+    "upstream-unavailable", "proxy-local-no-net", snapshot.epoch);
+  val unavailable = unavailable_scoped.pooled(25);
+  val hello_handler = http.handler("HelloV1");
+  val hello_scoped = hello_handler.scoped(
+    "greeting", "proxy-local-no-net", snapshot.epoch);
+  val hello = hello_scoped.pooled(50);
+  val stream_handler = http.handler("StreamV1");
+  val stream_scoped = stream_handler.scoped(
+    "streaming", "proxy-local-no-net", snapshot.epoch);
+  val stream = stream_scoped.pooled(25);
   val server = http.listen("127.0.0.1", 8080, 1024, 65536, 30000);
   stdio.println("EXPERIMENTAL loopback actor ingress; HTTP upstream forwarding returns 501");
+  // Fixed, input-free markers record attempted handoffs for the test harness.
+  // They do not prove actor receipt, cancellation, or loan retirement.
   loop {
     val exchange = await server.accept();
     val String host = exchange.header("Host");
+    // This experimental actor ingress accepts bodyless requests only.
+    // Fail closed on declared payload framing before routing or actor dispatch.
+    // The transport must separately reject duplicate/conflicting headers before accept().
+    if exchange.header("Content-Length") != "" ||
+      exchange.header("Transfer-Encoding") != ""; then
+      await exchange.respond(400, "text/plain; charset=utf-8",
+        "Request payload framing unsupported");
+      continue;
+    fi
     val String request_line = exchange.method + " " + exchange.target + " HTTP/1.1";
     val admitted = proxy_wire.reverse(request_line, host);
     if admitted.is_err(); then
@@ -108,6 +156,13 @@ pub async routine main(): int {
       continue;
     fi
     val request = admitted.unwrap();
+    // The experimental adapter has no proven HEAD response semantics for
+    // either local actor services or the fallback upstream-unavailable actor.
+    // Reject HEAD before middleware, route selection or actor ownership handoff.
+    if request.method != "GET"; then
+      await exchange.respond(405, "text/plain; charset=utf-8", "");
+      continue;
+    fi
     val matched = route_policy.select(rt borrow config,
       request.authority, request.path);
     if matched.is_err(); then
@@ -148,14 +203,6 @@ pub async routine main(): int {
       continue;
     fi
     if proxy_yaml.valid_service_ref(target.upstream); then
-      // HEAD response framing is not yet proven through the guest actor adapter.
-      // Keep public actor services GET-only until actor-owned request metadata
-      // can enforce bodyless HEAD semantics after http.claim().
-      if request.method != "GET"; then
-        await exchange.respond(405, "text/plain; charset=utf-8",
-          "Actor service currently requires GET");
-        continue;
-      fi
       val bound = service_bindings.reverse_route(rt borrow snapshot,
         rt borrow trusted_services, request.authority, request.path);
       if bound.is_err(); then
@@ -164,14 +211,17 @@ pub async routine main(): int {
         continue;
       fi
       val actor_binding = bound.unwrap();
-      // Final caller-side dispatch fence: the actor image must be local-only,
-      // exact-target and from this immutable generation. The remaining runtime
-      // gap is the matching actor-owned receipt check after http.claim().
+      // Caller-side half of the double-entry fence. The scoped handler mints
+      // the matching actor-owned receipt; HelloV1/StreamV1 revalidate exact
+      // image, service binding, authority class and snapshot generation after
+      // http.claim() and before executing response logic.
       if service_bindings.local_dispatch_allowed(rt borrow actor_binding,
-          rt borrow snapshot, "hello-v1"); then
+          rt borrow snapshot, "greeting", "hello-v1", "abi-v1"); then
+        stdio.println("ORES_PROXY_TEST_DISPATCH_HELLO");
         hello.dispatch(rt borrow mut exchange);
       elif service_bindings.local_dispatch_allowed(rt borrow actor_binding,
-          rt borrow snapshot, "stream-v1"); then
+          rt borrow snapshot, "streaming", "stream-v1", "abi-v1"); then
+        stdio.println("ORES_PROXY_TEST_DISPATCH_STREAM");
         stream.dispatch(rt borrow mut exchange);
       elif actor_binding.target == "hello-v1" ||
         actor_binding.target == "stream-v1"; then
@@ -183,6 +233,7 @@ pub async routine main(): int {
       fi
       continue;
     fi
+    stdio.println("ORES_PROXY_TEST_DISPATCH_FALLBACK");
     unavailable.dispatch(rt borrow mut exchange);
   }
   return 0;

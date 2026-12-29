@@ -6,9 +6,136 @@ pub async routine main(): int {
   await actor.write_text_async(
     "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nConnection: close\r\n\r\n");
   val response = await actor.read_line_async();
+  let bool actor_receipt = false;
+  for (let i = 0; i < 32; i++) {
+    val header = await actor.read_line_async();
+    if header.is_none(); then break; fi
+    val String line = header.unwrap().trim();
+    if line == ""; then break; fi
+    if line == "X-Oreslang-Dispatch-Receipt: verified" ||
+      line == "x-oreslang-dispatch-receipt: verified"; then
+      actor_receipt = true;
+    fi
+  }
   await actor.close_async();
-  if response.is_none() || !response.unwrap().starts_with("HTTP/1.1 200"); then
-    stdio.println("FAIL local actor service should return 200");
+  if response.is_none() || !response.unwrap().starts_with("HTTP/1.1 200") ||
+    !actor_receipt; then
+    stdio.println("FAIL local actor service should return verified 200");
+    return 1;
+  fi
+
+  // Declared HTTP request bodies must never reach a local actor. A transport
+  // may reject malformed framing by closing the connection before dispatch;
+  // if it returns a response, it must be the explicit bad-request response.
+  val content_length = await network.connect_async("127.0.0.1", 8080);
+  await content_length.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx");
+  val content_length_status = await content_length.read_line_async();
+  await content_length.close_async();
+  if !content_length_status.is_none(); then
+    if !content_length_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL body-framed actor request admitted (Content-Length)");
+      return 1;
+    fi
+  fi
+
+  val transfer_encoding = await network.connect_async("127.0.0.1", 8080);
+  await transfer_encoding.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n0\r\n\r\n");
+  val transfer_encoding_status = await transfer_encoding.read_line_async();
+  await transfer_encoding.close_async();
+  if !transfer_encoding_status.is_none(); then
+    if !transfer_encoding_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL body-framed actor request admitted (Transfer-Encoding)");
+      return 1;
+    fi
+  fi
+
+  // Raw HTTP framing regressions. The transport may close without a status
+  // or explicitly reply 400, but a normalized-header shortcut must never
+  // reach the HelloV1 actor. These are not proof of actor task retirement.
+  val zero_length = await network.connect_async("127.0.0.1", 8080);
+  await zero_length.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  val zero_length_status = await zero_length.read_line_async();
+  await zero_length.close_async();
+  if !zero_length_status.is_none(); then
+    if !zero_length_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Content-Length zero must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  val empty_length = await network.connect_async("127.0.0.1", 8080);
+  await empty_length.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nContent-Length:\r\nConnection: close\r\n\r\n");
+  val empty_length_status = await empty_length.read_line_async();
+  await empty_length.close_async();
+  if !empty_length_status.is_none(); then
+    if !empty_length_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Empty Content-Length must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  val duplicate_length = await network.connect_async("127.0.0.1", 8080);
+  await duplicate_length.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nContent-Length: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\nx");
+  val duplicate_length_status = await duplicate_length.read_line_async();
+  await duplicate_length.close_async();
+  if !duplicate_length_status.is_none(); then
+    if !duplicate_length_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Conflicting duplicate Content-Length must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  val length_and_encoding = await network.connect_async("127.0.0.1", 8080);
+  await length_and_encoding.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n0\r\n\r\n");
+  val length_and_encoding_status = await length_and_encoding.read_line_async();
+  await length_and_encoding.close_async();
+  if !length_and_encoding_status.is_none(); then
+    if !length_and_encoding_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Content-Length plus Transfer-Encoding must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  val duplicate_host = await network.connect_async("127.0.0.1", 8080);
+  await duplicate_host.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nHost: second.example.test\r\nConnection: close\r\n\r\n");
+  val duplicate_host_status = await duplicate_host.read_line_async();
+  await duplicate_host.close_async();
+  if !duplicate_host_status.is_none(); then
+    if !duplicate_host_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Duplicate Host fields must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  val mixed_case_te = await network.connect_async("127.0.0.1", 8080);
+  await mixed_case_te.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\ntRaNsFeR-EnCoDiNg: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n0\r\n\r\n");
+  val mixed_case_te_status = await mixed_case_te.read_line_async();
+  await mixed_case_te.close_async();
+  if !mixed_case_te_status.is_none(); then
+    if !mixed_case_te_status.unwrap().starts_with("HTTP/1.1 400"); then
+      stdio.println("FAIL Mixed-case transfer coding must not dispatch actor");
+      return 1;
+    fi
+  fi
+
+  // After framing rejections, fresh complete requests must still reach
+  // the local service rather than leaking into a rejected request's body.
+  val post_framing = await network.connect_async("127.0.0.1", 8080);
+  await post_framing.write_text_async(
+    "GET /actor HTTP/1.1\r\nHost: worker.example.test\r\nConnection: close\r\n\r\n");
+  val post_framing_status = await post_framing.read_line_async();
+  await post_framing.close_async();
+  if post_framing_status.is_none() ||
+    !post_framing_status.unwrap().starts_with("HTTP/1.1 200"); then
+    stdio.println("FAIL actor service unavailable after framing denial");
     return 1;
   fi
 
@@ -33,6 +160,19 @@ pub async routine main(): int {
   if stream_head_status.is_none() ||
     !stream_head_status.unwrap().starts_with("HTTP/1.1 405"); then
     stdio.println("FAIL HEAD reached streaming actor service");
+    return 1;
+  fi
+
+  // The non-service fallback must also reject HEAD: a 501 actor response
+  // includes a body and cannot establish RFC-correct HEAD wire semantics.
+  val upstream_head = await network.connect_async("127.0.0.1", 8080);
+  await upstream_head.write_text_async(
+    "HEAD /api HTTP/1.1\r\nHost: worker.example.test\r\nx-demo-token: present\r\nConnection: close\r\n\r\n");
+  val upstream_head_status = await upstream_head.read_line_async();
+  await upstream_head.close_async();
+  if upstream_head_status.is_none() ||
+    !upstream_head_status.unwrap().starts_with("HTTP/1.1 405"); then
+    stdio.println("FAIL HEAD reached fallback upstream actor");
     return 1;
   fi
 
@@ -72,6 +212,7 @@ pub async routine main(): int {
   let bool headers_done = false;
   let bool chunked = false;
   let bool length_header = false;
+  let bool stream_receipt = false;
   for (let i = 0; i < 32; i++) {
     val header = await streaming.read_line_async();
     if header.is_none(); then break; fi
@@ -85,8 +226,12 @@ pub async routine main(): int {
       line.starts_with("content-length:"); then
       length_header = true;
     fi
+    if line == "X-Oreslang-Dispatch-Receipt: verified" ||
+      line == "x-oreslang-dispatch-receipt: verified"; then
+      stream_receipt = true;
+    fi
   }
-  if !headers_done || !chunked || length_header; then
+  if !headers_done || !chunked || length_header || !stream_receipt; then
     await streaming.close_async();
     stdio.println("FAIL streaming actor HTTP chunked headers");
     return 1;
