@@ -60,6 +60,11 @@ test "$untracked_bytes" -eq 0 || { echo "untracked or ignored source introduced"
 checkout_root="$(/usr/bin/realpath -e -- "$GITHUB_WORKSPACE")"
 "${source_git[@]}" ls-files -z -- | while IFS= read -r -d "" tracked_file; do
   test -f "$tracked_file" && test ! -L "$tracked_file" || exit 1
+  # A tracked file with an external hardlink alias can be rewritten after
+  # this verification pass without changing its checkout path. Fail closed.
+  test "$(/usr/bin/stat -c %h -- "$tracked_file")" = 1 || {
+    echo 'frozen tracked source has multiple hardlinks' >&2; exit 1;
+  }
   test "$(/usr/bin/realpath -e -- "$tracked_file")" = "$checkout_root/$tracked_file" || { echo "frozen tracked file escapes checkout through parent symlink" >&2; exit 1; }
   "${source_git[@]}" show "HEAD:$tracked_file" | /usr/bin/cmp -s -- "$tracked_file" - || { echo "frozen source bytes changed" >&2; exit 1; }
   # Check committed executable mode even if index marks file assume-unchanged.
@@ -102,6 +107,10 @@ guest_tmp="$(/usr/bin/mktemp -d -- "$runner_temp_root/oreslang-guest.XXXXXX")" |
   echo "unable to create private guest temp directory" >&2
   exit 1
 }
+cleanup_guest_tmp() {
+  /usr/bin/rm -rf -- "$guest_tmp"
+}
+trap cleanup_guest_tmp EXIT
 test -d "$guest_tmp" && test ! -L "$guest_tmp" || exit 1
 test "$( /usr/bin/stat -c %u -- "$guest_tmp" )" = "$( /usr/bin/id -u )" || exit 1
 guest_tmp_mode="$(/usr/bin/stat -c %a -- "$guest_tmp")"
@@ -150,10 +159,6 @@ if [[ "${ores_proxy_conf_yaml+x}" == x ]]; then
   fi
 fi
 
-cleanup_guest_tmp() {
-  /usr/bin/rm -rf -- "$guest_tmp"
-}
-trap cleanup_guest_tmp EXIT
 set +e
 /usr/bin/env -i "${guest_env[@]}" /usr/bin/timeout --signal=TERM --kill-after=2s 120s "$launcher" "${guest_args[@]}"
 guest_status=$?

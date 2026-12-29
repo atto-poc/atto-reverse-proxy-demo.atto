@@ -161,6 +161,13 @@ rm "$test_repo/src"
 mv "$test_repo/src-original" "$test_repo/src"
 rm -rf "$external_dir"
 check_ok
+# Hardlinks retain exact Git blob bytes and ordinary permissions but allow
+# writes via an external alias after source admission: reject before execution.
+external_hardlink="$test_repo.external-hardlink"
+ln -- "$test_repo/src/hello.ores" "$external_hardlink"
+check_bad
+rm -- "$external_hardlink"
+check_ok
 # A staged Python interpreter cannot be hidden by a benign worktree file.
 printf 'safe\n' > "$test_repo/src/disguised.txt"
 git -C "$test_repo" add src/disguised.txt
@@ -233,6 +240,18 @@ rm "$pinned_repo/docs/ignored.txt"
 EXPECTED_DEMO_SHA="$pinned_sha" bash "$pinned_repo/ci/source-policy.sh" > /dev/null || {
   echo 'TEST_FAILURE: pinned checkout failed after fixture recovery' >&2; exit 1;
 }
+
+# Exact-head audit must also reject the same cross-checkout hardlink alias.
+external_pinned_hardlink="$test_repo.pinned-external-hardlink"
+ln -- "$pinned_repo/docs/allowed.txt" "$external_pinned_hardlink"
+if EXPECTED_DEMO_SHA="$pinned_sha" bash "$pinned_repo/ci/source-policy.sh" >/dev/null 2>&1; then
+  echo 'TEST_FAILURE: pinned source admitted externally aliased tracked inode' >&2; exit 1
+fi
+rm -- "$external_pinned_hardlink"
+EXPECTED_DEMO_SHA="$pinned_sha" bash "$pinned_repo/ci/source-policy.sh" >/dev/null || {
+  echo 'TEST_FAILURE: pinned source did not recover after hardlink removal' >&2; exit 1
+}
+
 # A checkout with core.filemode=false must not hide executable-bit drift.
 # The policy explicitly forces core.filemode=true for its HEAD comparisons.
 git -C "$pinned_repo" config core.filemode false
@@ -246,6 +265,7 @@ git -C "$pinned_repo" config --unset core.filemode
 EXPECTED_DEMO_SHA="$pinned_sha" bash "$pinned_repo/ci/source-policy.sh" > /dev/null || {
   echo 'TEST_FAILURE: pinned checkout rejected after chmod fixture recovery' >&2; exit 1;
 }
+
 # Git index hints can suppress the diff that normally catches chmod drift.
 # The policy must compare actual filesystem mode to the committed Git mode.
 for hint in assume-unchanged skip-worktree; do
@@ -260,6 +280,7 @@ for hint in assume-unchanged skip-worktree; do
     echo "TEST_FAILURE: pinned checkout rejected after $hint recovery" >&2; exit 1
   }
 done
+
 # A migration-only Python exception must never be accepted by SHA-pinned
 # production admission, even with a clean tracked Git tree and matching HEAD.
 legacy_repo="$test_repo/legacy-pinned-mode"
@@ -276,11 +297,12 @@ SOURCE_POLICY_MODE=rest-legacy bash "$legacy_repo/ci/source-policy.sh" >/dev/nul
   echo 'TEST_FAILURE: unpinned legacy fixture compatibility regressed' >&2; exit 1
 }
 if SOURCE_POLICY_MODE=rest-legacy EXPECTED_DEMO_SHA="$legacy_sha" \
-  bash "$legacy_repo/ci/source-policy.sh" > "$legacy_repo/rejection.log" 2>&1; then
+
+  bash "$legacy_repo/ci/source-policy.sh" > "$test_repo/legacy-rejection.log" 2>&1; then
   echo 'TEST_FAILURE: SHA-pinned audit accepted migration-only Python exemption' >&2
   exit 1
 fi
-grep -Fq 'POLICY_FAILURE: SHA-pinned source policy requires strict mode' "$legacy_repo/rejection.log" || {
+grep -Fq 'POLICY_FAILURE: SHA-pinned source policy requires strict mode' "$test_repo/legacy-rejection.log" || {
   echo 'TEST_FAILURE: pinned legacy exemption failed for wrong reason' >&2; exit 1
 }
 # A harmless extension cannot make mutated worktree bytes match the pinned index.
@@ -308,4 +330,5 @@ GIT_INDEX_FILE="$test_repo/.git/empty-index-from-caller" \
 # A well-formed but stale external expected-HEAD claim must be rejected.
 EXPECTED_DEMO_SHA="$(printf '0%.0s' {1..40})" check_bad
 check_ok
-printf 'SOURCE_POLICY_NEGATIVE_TESTS_PASS scenarios=35\n'
+printf 'SOURCE_POLICY_NEGATIVE_TESTS_PASS scenarios=37\n'
+
