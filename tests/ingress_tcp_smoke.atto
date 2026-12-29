@@ -1,5 +1,5 @@
-// Oreslang-only external-client real TCP ingress smoke.
-// Run separately from src/serve_reverse.ores with NET permission for
+// AttoLang-only external-client real TCP ingress smoke.
+// Run separately from src/serve_reverse.atto with NET permission for
 // 127.0.0.1:8080. It verifies HTTP status lines, NOT upstream forwarding.
 // Configuration example expects Host api.example.test and x-internal-token.
 pub async routine main(): int {
@@ -50,8 +50,10 @@ pub async routine main(): int {
     stdio.println("FAIL encoded-path rejection");
     return 1;
   fi
+:tests/ingress_tcp_smoke.atto
+  stdio.println("PASS native AttoLang loopback ingress status contract");
 
-  // The real HTTP transport must reject ambiguous framing before this
+// The real HTTP transport must reject ambiguous framing before this
   // application-level metadata parser can observe a canonical request.
   val duplicate_host = await network.connect_async("127.0.0.1", 8080);
   await duplicate_host.write_text_async(
@@ -82,5 +84,6 @@ pub async routine main(): int {
   fi
 
   stdio.println("PASS native Oreslang loopback ingress status/framing contract");
+:tests/ingress_tcp_smoke.ores
   return 0;
 }
