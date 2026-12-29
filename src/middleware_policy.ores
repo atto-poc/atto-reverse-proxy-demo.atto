@@ -6,13 +6,10 @@ import module header_policy from "./header_policy";
 define module middleware_policy as
   pub fnc evaluate(borrow proxy_yaml.Config snapshot, String chain,
                    String supplied_header, String supplied_value): Result<bool, String> {
-    // Pure proof API: never accidentally consider a malformed supplied header
-    // as satisfying a required-header policy. The transport remains responsible
-    // for validating the entire HTTP message and header multiplicity.
-    if !header_policy.value_safe(supplied_value) ||
-      (supplied_header != "" &&
-       !header_policy.canonical_name(supplied_header)); then
-      return Err("invalid canonical middleware header input");
+    if (supplied_header != "" && !header_policy.canonical_name(supplied_header)) ||
+      (supplied_header == "" && supplied_value != "") ||
+      !header_policy.value_safe(supplied_value); then
+      return Err("invalid supplied middleware header");
     fi
     if chain == ""; then return Ok(true); fi
     for (const id of chain.split_literal(",")) {
@@ -21,10 +18,15 @@ define module middleware_policy as
         if rule.name == id; then
           found = true;
           if rule.kind == "deny"; then return Ok(false); fi
-          if rule.kind == "require_header" &&
-            (supplied_header != rule.header || supplied_value == ""); then
-            return Ok(false);
+          if rule.kind == "require_header"; then
+            if supplied_header != rule.header || supplied_value.trim() == "" ||
+              !header_policy.canonical_name(supplied_header) ||
+              !header_policy.value_safe(supplied_value); then
+              return Ok(false);
+            fi
           fi
+          if !(rule.kind == "deny" || rule.kind == "require_header" ||
+            rule.kind == "trace"); then return Err("unknown middleware kind"); fi
           // 'trace' only marks the tracing intent; it does not emit telemetry.
         fi
       }
@@ -33,3 +35,4 @@ define module middleware_policy as
     return Ok(true);
   }
 end
+

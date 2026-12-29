@@ -2,6 +2,7 @@
 // Caller MUST perform raw byte parser/framing, duplicate header handling,
 // comma-token parsing and canonical lowercase conversion before invoking this.
 // These helpers NEVER write bytes, authenticate clients or grant network access.
+import module admission_text from "./admission_text";
 define module header_policy as
   fnc token(String key): bool {
     if key == "" || key.starts_with("-") || key.ends_with("-") ||
@@ -28,13 +29,7 @@ define module header_policy as
   pub fnc canonical_name(String key): bool { return token(key); }
 
   pub fnc value_safe(String value): bool {
-    return !value.contains_literal("\r") &&
-      !value.contains_literal("\n") &&
-      !value.contains_literal("\u0000") &&
-      !value.contains_literal("\t") &&
-      !value.contains_literal("\u000b") &&
-      !value.contains_literal("\u000c") &&
-      !value.contains_literal("\u007f");
+    return admission_text.control_free(value);
   }
 
   // Return the complete, validated dynamic nomination decision.
@@ -203,7 +198,10 @@ define module header_policy as
     val HeaderName header = known_header(key);
     if !connection_safe(key, connection_tokens) || !value_safe(value) ||
       hop_by_hop(header) || proxy_auth(header) ||
-      request_sensitive(header); then
+      request_sensitive(header) ||
+      key == "expect" || key == "range" || key == "if-range" ||
+      key == "content-range" || key == "content-encoding" ||
+      key == "content-md5" || key == "digest"; then
       return false;
     fi
     return true;
