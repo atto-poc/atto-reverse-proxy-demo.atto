@@ -10,6 +10,11 @@ The proposed network data plane is **not** implemented. This document describes 
 - `tests/yaml_policy_contract.atto`: strict YAML admission, malicious scalar/comment inputs, domain validation, and complexity bounds.
 - `tests/generation_contract.atto`: pure prepare/publish/abort semantics, stale epoch rejection, prior-snapshot identity.
 - `tests/middleware_generation_contract.atto`: old/new policy isolation and unsupported middleware rejection.
+- `tests/header_policy_contract.atto`: canonical copy/drop/reject policies and invalid `Connection` nominations.
+- `tests/header_enum_contract.atto`: typed header classifications, dynamic nomination, control-byte and Unicode whitespace regressions.
+- `tests/header_middleware_config_contract.atto`: both proxy modes reject dangerous `require_header` names.
+- `tests/middleware_manifest_contract.atto`: generation-pinned middleware and unsafe header-value rejection.
+
 
 The workflow deliberately requires the self-hosted `oreslang-jdk25` runner label, `actions/setup-java` JDK 25, and an **approved and installed** `oreslang` executable in `PATH`. It uses only `contents: read`, does not check out the private compiler repository, and rejects fork-origin PR execution on this runner. The runner should be an ephemeral, unprivileged, dedicated validation environment with no deployment credentials and no untrusted co-tenants.
 
@@ -34,6 +39,16 @@ oreslang tests/path_admission_contract.atto
 oreslang tests/yaml_policy_contract.atto
 oreslang tests/generation_contract.atto
 oreslang tests/middleware_generation_contract.atto
+oreslang --check src/header_policy.atto
+oreslang --check tests/header_policy_contract.atto
+oreslang --check tests/header_enum_contract.atto
+oreslang --check tests/header_middleware_config_contract.atto
+oreslang --check tests/middleware_manifest_contract.atto
+oreslang tests/header_policy_contract.atto
+oreslang tests/header_enum_contract.atto
+oreslang tests/header_middleware_config_contract.atto
+oreslang tests/middleware_manifest_contract.atto
+
 ```
 
 Do **not** silently skip missing executables or replace commands with grep-only/mocked checks. `src/main.atto` intentionally exits with status 78 on valid configuration because no listening/forwarding data plane is certified; a successful parsing check cannot stand in for a healthy proxy.
@@ -50,6 +65,25 @@ The outbound HTTP/CONNECT transport required for a serving proxy is tracked in [
 
 The `config_path` module enforces a canonical absolute POSIX spelling for `ores_proxy_conf_yaml`. It cannot prevent concurrent file replacement, ancestor symlinks or TOCTOU attacks; only a capability-based descriptor API can close that gap. Do not authorize hostile configuration paths based on this helper alone.
 
+
+## Current exact-head CI and cross-organization safety
+
+The native workflow requires an authorized dedicated self-hosted runner with
+`oreslang-jdk25`. A queued job with zero executed steps does not establish
+test success or a billing/minutes shortage. Java/Graal main currently lacks
+the nominal enum parser/type checker used by the staged `HeaderName` source;
+a newer approved compiler must be verified first.
+
+Copying this private repository's Git tree into another organization is
+**not** authorized merely by having GitHub connector access or an unrelated
+organization's available Actions minutes. The security approval gate is
+[oreslang-source.java issue #1501](https://github.com/ores-truffle-oreslang/oreslang-source.java/issues/1501):
+it requires a dedicated private carrier, restricted collaborators, an exact
+protected-main destination allowlist and independent SHA/integrity checks
+before copying any private source. Source-free runner probes are not source
+transfer approvals; do not bypass the gate with temporary branches.
+
+
 ## Reviewed verification inventory
 
 CI does not discover-and-trust new AttoLang files implicitly. Two committed manifests make the verification surface reviewable:
@@ -62,3 +96,6 @@ The workflow first regenerates both inventories from the checked-out tree and di
 Integration fixtures that require a separately running listener or another process are compiler-checked through the complete source inventory but are not falsely treated as standalone pure tests. They need their own orchestration gate before any transport claim is promoted.
 
 The actor-service TCP smoke and upstream wire behavior remain separate integration gates. Source-free inventory checks are not native runtime evidence.
+
+
+
