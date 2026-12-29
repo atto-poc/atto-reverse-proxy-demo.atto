@@ -15,7 +15,24 @@ jobs:
           persist-credentials: false
           submodules: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Validate flags-2-env admission contract in Rust
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --quiet
+          git diff --cached --quiet
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          rustc --edition=2021 -D warnings --test ci/flags_contract.rs -o "$tmp/flags_tests"
+          "$tmp/flags_tests"
+          rustc --edition=2021 -D warnings ci/flags_contract.rs -o "$tmp/flags_contract"
+          "$tmp/flags_contract" .cli-flags.toml
       - name: Run source-free adverse configuration fixtures
+
         shell: bash
         run: |
           set -euo pipefail
