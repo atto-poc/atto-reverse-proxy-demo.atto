@@ -60,6 +60,11 @@ test "$untracked_bytes" -eq 0 || { echo "untracked or ignored source introduced"
 checkout_root="$(/usr/bin/realpath -e -- "$GITHUB_WORKSPACE")"
 "${source_git[@]}" ls-files -z -- | while IFS= read -r -d "" tracked_file; do
   test -f "$tracked_file" && test ! -L "$tracked_file" || exit 1
+  # A tracked file with an external hardlink alias can be rewritten after
+  # this verification pass without changing its checkout path. Fail closed.
+  test "$(/usr/bin/stat -c %h -- "$tracked_file")" = 1 || {
+    echo 'frozen tracked source has multiple hardlinks' >&2; exit 1;
+  }
   test "$(/usr/bin/realpath -e -- "$tracked_file")" = "$checkout_root/$tracked_file" || { echo "frozen tracked file escapes checkout through parent symlink" >&2; exit 1; }
   "${source_git[@]}" show "HEAD:$tracked_file" | /usr/bin/cmp -s -- "$tracked_file" - || { echo "frozen source bytes changed" >&2; exit 1; }
   # Check committed executable mode even if index marks file assume-unchanged.
@@ -71,4 +76,91 @@ checkout_root="$(/usr/bin/realpath -e -- "$GITHUB_WORKSPACE")"
   (( (8#$current_mode & 8#6022) == 0 )) || exit 1
   case "$expected_mode" in 100644) (( (8#$current_mode & 8#111) == 0 )) || exit 1 ;; 100755) (( (8#$current_mode & 8#100) != 0 )) || exit 1 ;; *) exit 1 ;; esac
 done
-exec /usr/bin/env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STATE -u GITHUB_STEP_SUMMARY -u GH_READ_TOKEN -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GIT_ASKPASS -u SSH_AUTH_SOCK /usr/bin/timeout --signal=TERM --kill-after=2s 120s "$launcher" "$@"
+# Pass a minimal explicit guest environment. Runner/provider credentials,
+# dynamic-loader hooks, Git configuration and unexpected variables stay outside
+# the untrusted Oreslang process, including previously unknown secret names.
+# Give each guest invocation a private job-local temporary directory rather
+# than shared /tmp. This narrows cross-process interference on persistent
+# self-hosted runners; runner-group isolation remains an independent admin gate.
+umask 077
+runner_temp_root="$(/usr/bin/realpath -e -- "$RUNNER_TEMP")" || {
+  echo "runner temp root is missing or cannot be resolved" >&2
+  exit 1
+}
+test "$runner_temp_root" = "$RUNNER_TEMP" && test -d "$runner_temp_root" && test ! -L "$RUNNER_TEMP" || {
+  echo "runner temp root must be canonical and not a symlink" >&2
+  exit 1
+}
+test "$(/usr/bin/stat -c %u -- "$runner_temp_root")" = "$(/usr/bin/id -u)" || {
+  echo "runner temp root must be owned by the runner account" >&2
+  exit 1
+}
+runner_temp_mode="$(/usr/bin/stat -c %a -- "$runner_temp_root")"
+[[ "$runner_temp_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$runner_temp_mode & 8#22) == 0 )) || {
+  echo "runner temp root must not be group/world writable" >&2
+  exit 1
+}
+case "$runner_temp_root/" in
+  "$checkout_root/"*) echo "runner temp root must be outside the frozen checkout" >&2; exit 1 ;;
+esac
+guest_tmp="$(/usr/bin/mktemp -d -- "$runner_temp_root/oreslang-guest.XXXXXX")" || {
+  echo "unable to create private guest temp directory" >&2
+  exit 1
+}
+cleanup_guest_tmp() {
+  /usr/bin/rm -rf -- "$guest_tmp"
+}
+trap cleanup_guest_tmp EXIT
+test -d "$guest_tmp" && test ! -L "$guest_tmp" || exit 1
+test "$( /usr/bin/stat -c %u -- "$guest_tmp" )" = "$( /usr/bin/id -u )" || exit 1
+guest_tmp_mode="$(/usr/bin/stat -c %a -- "$guest_tmp")"
+[[ "$guest_tmp_mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$guest_tmp_mode & 8#077) == 0 )) || {
+  echo "guest temp directory is accessible outside the runner account" >&2
+  exit 1
+}
+guest_env=(
+  "JAVA_HOME=$java_root"
+  "PATH=$java_root/bin:/usr/bin:/bin"
+  "LANG=C.UTF-8"
+  "HOME=/nonexistent"
+  "TMPDIR=$guest_tmp"
+)
+# Preserve only the two reviewed reverse ingress configuration cases:
+# tracked example.yaml and a sentinel that the verifier maps to a private,
+# per-invocation missing path inside guest_tmp. Never authorize a predictable
+# missing-config pathname in shared RUNNER_TEMP.
+guest_args=("$@")
+if [[ "${ores_proxy_conf_yaml+x}" == x ]]; then
+  example_cfg="$(/usr/bin/realpath -e -- "$GITHUB_WORKSPACE/config/example.yaml")" || exit 1
+  missing_sentinel='@ORESLANG_MISSING_CONFIG@'
+  if [[ "$ores_proxy_conf_yaml" == "$example_cfg" ]]; then
+    guest_env+=("ores_proxy_conf_yaml=$example_cfg")
+  elif [[ "$ores_proxy_conf_yaml" == "$missing_sentinel" ]]; then
+    missing_cfg="$guest_tmp/ores-proxy-missing-config.yaml"
+    test ! -e "$missing_cfg" && test ! -L "$missing_cfg" || {
+      echo "private missing-config fixture unexpectedly exists" >&2
+      exit 1
+    }
+    missing_allow_read_seen=0
+    for i in "${!guest_args[@]}"; do
+      if [[ "${guest_args[$i]}" == "--allow-read=$missing_sentinel" ]]; then
+        guest_args[$i]="--allow-read=$missing_cfg"
+        (( missing_allow_read_seen += 1 ))
+      fi
+    done
+    test "$missing_allow_read_seen" -eq 1 || {
+      echo "missing-config sentinel requires exactly one scoped --allow-read" >&2
+      exit 1
+    }
+    guest_env+=("ores_proxy_conf_yaml=$missing_cfg")
+  else
+    echo "unapproved reverse ingress configuration environment path" >&2
+    exit 1
+  fi
+fi
+
+set +e
+/usr/bin/env -i "${guest_env[@]}" /usr/bin/timeout --signal=TERM --kill-after=2s 120s "$launcher" "${guest_args[@]}"
+guest_status=$?
+set -e
+exit "$guest_status"

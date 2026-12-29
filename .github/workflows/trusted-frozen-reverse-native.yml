@@ -130,6 +130,23 @@ jobs:
             echo 'main does not restrict deletion' >&2
             exit 1
           }
+          # A protected branch with no required CI can admit untested changes.
+          # Accept only strict checks bound to a concrete GitHub App integration;
+          # independently audit the configured contexts and bypass actors.
+          /usr/bin/jq -e '
+            any(.[];
+              .type == "required_status_checks" and
+              (.parameters.strict_required_status_checks_policy == true) and
+              (.parameters.required_status_checks |
+                type == "array" and length > 0 and
+                all(.[]; (.context | type == "string" and length > 0) and
+                          (.integration_id | type == "number" and . > 0))
+              )
+            )
+          ' <<<"$rules_json" >/dev/null || {
+            echo 'main lacks strict, app-bound required status checks' >&2
+            exit 1
+          }
           echo 'effective_main_review_rules=true'
           echo "control_plane_sha=$GITHUB_SHA"
   native-contracts:
@@ -196,7 +213,16 @@ jobs:
               (.parameters.required_review_thread_resolution == true)
             ) and
             any(.[]; .type == "non_fast_forward") and
-            any(.[]; .type == "deletion")
+            any(.[]; .type == "deletion") and
+            any(.[];
+              .type == "required_status_checks" and
+              (.parameters.strict_required_status_checks_policy == true) and
+              (.parameters.required_status_checks |
+                type == "array" and length > 0 and
+                all(.[]; (.context | type == "string" and length > 0) and
+                          (.integration_id | type == "number" and . > 0))
+              )
+            )
           ' <<<"$rules_json" >/dev/null || {
             echo 'effective protected-main governance changed before native allocation' >&2
             exit 1
@@ -355,7 +381,7 @@ jobs:
             echo 'root-owned manifest pin disagrees with independently approved Actions variable' >&2; exit 1;
           }
           verifier_blob="$(/usr/bin/env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null /usr/bin/git hash-object --no-filters -- "$verifier")"
-          test "$verifier_blob" = 'd0404b52eb0e0ddc4d48703a338b427ae28c8c04' || {
+          test "$verifier_blob" = '22d6aaca365942cac818c09da7036397341fa948' || {
             echo 'root-owned verifier does not match reviewed Git blob' >&2; exit 1;
           }
           /usr/bin/timeout 15s "$verifier" --version || /usr/bin/timeout 15s "$verifier" --build-info || /usr/bin/timeout 15s "$verifier" --help
@@ -404,6 +430,12 @@ jobs:
           while IFS= read -r -d '' tracked_file; do
             test -f "$tracked_file" && test ! -L "$tracked_file" || {
               echo 'frozen checkout has missing or linked tracked file' >&2
+              exit 1
+            }
+            # Git blob checks alone cannot detect writable aliases outside
+            # this checkout. Reject any tracked inode with multiple hardlinks.
+            test "$(/usr/bin/stat -c %h -- "$tracked_file")" = 1 || {
+              echo 'frozen tracked source has multiple hardlinks' >&2
               exit 1
             }
             # A skip-worktree index bit can hide a replaced directory from
@@ -575,11 +607,10 @@ jobs:
           set -euo pipefail
           export PATH='/usr/bin:/bin:/usr/sbin:/sbin'
           hash -r
-          missing="$RUNNER_TEMP/ores-proxy-missing-config.yaml"
-          /usr/bin/rm -f "$missing"
+          missing_sentinel='@ORESLANG_MISSING_CONFIG@'
           set +e
-          ores_proxy_conf_yaml="$missing" /usr/bin/timeout --signal=TERM --kill-after=2s 15s "/opt/oreslang-approved/oreslang-runtime/bin/verified-reverse-oreslang" --no-prompt \
-            --allow-read="$missing" \
+          ores_proxy_conf_yaml="$missing_sentinel" /usr/bin/timeout --signal=TERM --kill-after=2s 15s "/opt/oreslang-approved/oreslang-runtime/bin/verified-reverse-oreslang" --no-prompt \
+            --allow-read="$missing_sentinel" \
             --allow-env=ores_proxy_conf_yaml \
             src/serve_reverse.ores >"$RUNNER_TEMP/missing-config.log" 2>&1
           status=$?
