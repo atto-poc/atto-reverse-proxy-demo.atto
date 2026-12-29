@@ -22,8 +22,13 @@ nominal enum compiler support is still unverified and this is not a release.
 
 ## Native verification gate
 
+The legacy [`.github/workflows/native-contracts.yml`](.github/workflows/native-contracts.yml) is **retired and deliberately fails closed**; it is not an active native compiler qualification. The proposed [trusted frozen-source workflow](.github/workflows/trusted-frozen-reverse-native.yml) is manual on independently protected `main` only and pins an older, frozen source tree; it **does not qualify this integration candidate**. The separate [actor ingress wire workflow](.github/workflows/actor-ingress-wire.yml) also requires protected `main`, a selected-workflow trusted runner group, and a root-owned approved runtime manifest. See [`docs/NATIVE_VALIDATION.md`](docs/NATIVE_VALIDATION.md) and [`docs/STACK_INTEGRATION_REVIEW_20261031.md`](docs/STACK_INTEGRATION_REVIEW_20261031.md). No executed native compiler or TCP proof exists for this PR; zero-step jobs are runner admission failures.
+
 ## Expected verification
 
+
+
+`src/serve_reverse.ores` is an **experimental loopback-only** Java/Graal HTTP/1.1 entrypoint, not a production proxy. It loads `ores_proxy_conf_yaml` once, applies strict routes and declarative middleware, and bounds pooled actors to 100: 50 `HelloV1`, 25 `StreamV1`, and 25 unavailable-upstream handlers. A trusted supervisor registry admits only `hello-v1` (200 local response) and `stream-v1` (200 streamed response); an unregistered YAML actor image fails binding with 503. External HTTP and `pool://` upstreams return 501 because safe outbound transport is not implemented. No off-process forwarding is performed.
 
 Examples should document their dependencies, expected output, negative/error cases, and exact compiler/runtime versions used to verify execution. Host-side tests do not establish AttoLang guest execution.
 
@@ -42,8 +47,6 @@ The runtime is **NOT a forwarding proxy**. No destination capability may be crea
 The strict YAML subset now uses canonical [a-z0-9-] names for routes/middleware; forbids hop-by-hop, proxy credentials, and request-framing control header names as `require_header`; and rejects arbitrary IPv4 upstream spellings (v0 explicitly permits loopback `127.0.0.1`, `localhost`, or syntactically valid DNS names). Exact DNS/IP/TLS safety remains a separate network-layer release gate. Source policy still lacks a race-free configuration file descriptor and an input byte-size cap before `fs.read_text`.
 
 The Actions workflow now has explicit native Oreslang compile/execute gates for the larger source/test tree, not just YAML. Self-hosted runner admission and actual executed test results are still required; a queued job is not a passing check. The alternative opt-in reverse ingress remains loopback-only and must not be counted as a tested production service.
-
-
 ## Performance laboratory
 
 See [bench/README.md](bench/README.md) for correctness-gated NGINX/HAProxy baselines, latency/throughput sweeps, provenance and native Oreslang policy workloads. Forwarding and CONNECT remain explicitly blocked until actual Oreslang transport gates pass.

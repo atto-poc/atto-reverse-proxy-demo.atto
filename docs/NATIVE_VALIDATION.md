@@ -63,6 +63,7 @@ The outbound HTTP/CONNECT transport required for a serving proxy is tracked in [
 
 The `config_path` module enforces a canonical absolute POSIX spelling for `ores_proxy_conf_yaml`. It cannot prevent concurrent file replacement, ancestor symlinks or TOCTOU attacks; only a capability-based descriptor API can close that gap. Do not authorize hostile configuration paths based on this helper alone.
 
+
 ## Current exact-head CI and cross-organization safety
 
 The native workflow requires an authorized dedicated self-hosted runner with
@@ -80,6 +81,7 @@ protected-main destination allowlist and independent SHA/integrity checks
 before copying any private source. Source-free runner probes are not source
 transfer approvals; do not bypass the gate with temporary branches.
 
+
 ## Reviewed verification inventory
 
 CI does not discover-and-trust new Oreslang files implicitly. Two committed manifests make the verification surface reviewable:
@@ -92,4 +94,6 @@ The workflow first regenerates both inventories from the checked-out tree and di
 Integration fixtures that require a separately running listener or another process are compiler-checked through the complete source inventory but are not falsely treated as standalone pure tests. They need their own orchestration gate before any transport claim is promoted.
 
 The actor-service TCP smoke and upstream wire behavior remain separate integration gates. Source-free inventory checks are not native runtime evidence.
+
+
 
