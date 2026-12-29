@@ -31,6 +31,7 @@ define isoactor UpstreamUnavailable as
   }
 end
 
+
 // Pre-registered code image. Only this exact image is bindable in this
 // demonstration. No dynamic eval, unrestricted ActorRef or ambient fetch.
 define isoactor HelloV1 as
@@ -73,6 +74,7 @@ define isoactor StreamV1 as
   }
 end
 
+
 pub async routine main(): int {
   val selected = env.get("ores_proxy_conf_yaml");
   if selected.is_none(); then
@@ -84,14 +86,10 @@ pub async routine main(): int {
     stdio.println("ERROR: config path must be canonical and absolute");
     return 65;
   fi
-  if fs.is_symlink(path) || !fs.exists(path) || fs.is_dir(path); then
-    stdio.println("ERROR: nonregular configuration");
-    return 65;
-  fi
-  val parsed = proxy_yaml.parse(fs.read_text(path), "reverse");
+  val parsed = load_config(path);
   if parsed.is_err(); then
-    stdio.println("ERROR: invalid proxy config");
-    return 65;
+    stdio.println("ERROR: configuration admission failed");
+    return 74;
   fi
   val config = parsed.unwrap();
   val snapshot = new generation.Snapshot(1, config);
