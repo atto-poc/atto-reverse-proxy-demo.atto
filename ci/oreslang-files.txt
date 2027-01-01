@@ -2,6 +2,7 @@ src/admission_text.atto
 src/backend_pools.atto
 src/config_path.atto
 src/data_layout.atto
+src/data_plane.atto
 src/generation.atto
 src/header_policy.atto
 src/load_balancer.atto
