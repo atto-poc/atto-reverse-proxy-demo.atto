@@ -11,31 +11,31 @@ YAML file.
 which are on the `feat/proxy-data-path-20270101` branches of the five compilers.
 
 On Linux x64 all 20 wire checks of [proxy-lab](https://github.com/atto-lang/atto-platform-conformance/tree/feat/proxy-lab-20270101/tools/proxy-lab)
-pass on LLVM, Cranelift, .NET, Java and Graal
-([run](https://github.com/the1mills/atto-ci-mirror-test/actions/runs/53197425319); that run is marked failed because its later speed step had a script error).
-The worker was also replaced while 64 clients were loading the proxy, on all five backends, with no failed request and
-no lost connection (Cranelift, .NET, Java and Graal on Linux, LLVM on macOS). .NET can do this only on its JIT, because
-a NativeAOT program cannot load code.
+pass on LLVM, Cranelift, .NET, Java and Graal ([run](https://github.com/the1mills/atto-ci-mirror-test/actions/runs/53211102768)).
+In the same run the worker was replaced while 64 clients were loading the proxy, on all five backends, with no failed
+request and no lost connection. .NET can do this only on its JIT, because a NativeAOT program cannot load code. It was
+tested with 1 KiB bodies, the others also with 64 KiB.
 
-The commits of this run: LLVM `ebc42963`, Cranelift `5aac6142`, .NET `daa83d87`, Java `ab0695f7`, Graal `5064d2b5`.
+Commits of this run: Cranelift `5aac6142`, .NET `daa83d87`, Java `3c5bcb45`, Graal `89a57de1`, and LLVM `76561f7e`, which
+is the proxy branch plus [atto-source.llvm #2940](https://github.com/atto-lang/atto-source.llvm/pull/2940). Cranelift programs use the same
+LLVM runtime.
 
 ## Speed
 
-Measured on a shared 4-core Linux runner with 64 clients, median of three rounds, no errors
-([run](https://github.com/the1mills/atto-ci-mirror-test/actions/runs/53203700151)). The load program and the origins run on the same machine, so compare only numbers
-from this table.
+Measured on a shared 4-core Linux runner with 64 clients, median of three rounds, no errors ([run](https://github.com/the1mills/atto-ci-mirror-test/actions/runs/53211102768)).
+The load program and the origins run on the same machine, so compare only numbers from this table.
 
 | Proxy | 1 KiB, requests/s | 64 KiB, requests/s |
 |---|--:|--:|
-| nginx, 4 workers | 87,045 | 29,921 |
-| Pingora, 4 threads | 65,403 | 24,647 |
-| LLVM | 45,869 | 28,285 |
-| Cranelift | 44,848 | 28,413 |
-| Java | 36,788 | 23,541 |
-| .NET | 33,065 | 22,805 |
-| Graal | 31,802 | 20,220 |
+| nginx, 4 workers | 88,835 | 29,190 |
+| Pingora, 4 threads | 67,136 | 23,464 |
+| Cranelift | 53,451 | 30,397 |
+| LLVM | 52,703 | 30,436 |
+| Java | 35,123 | 21,524 |
+| .NET | 32,994 | 21,049 |
+| Graal | 29,331 | 19,354 |
 
-LLVM and Cranelift are ahead of Pingora for 64 KiB bodies and reach about 70% of it for 1 KiB. Small responses are
+LLVM and Cranelift are 30% ahead of Pingora for 64 KiB bodies and reach about 80% of it for 1 KiB. Small responses are
 the open gap, because the cost per request dominates there.
 
 ## What it does
