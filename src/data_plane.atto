@@ -6,9 +6,7 @@
 import namespace http as client from std.http;
 
 define actor ReverseWorker as
-  state { let int turn = 0; }
-
-  susp receive(ActorMail<String> mail): void using state.read, state.write {
+  susp receive(ActorMail<String> mail): void {
     val request = http.claim(mail.value);
     val target = request.target;
 
@@ -16,11 +14,7 @@ define actor ReverseWorker as
     if target.starts_with("/b/") do
       set origin <- "http://127.0.0.1:18182";
     elif !target.starts_with("/a/") do
-      val int turn = self.handle_state(critical-write |s| -> {
-        set s.turn <- 1 - s.turn;
-        return s.turn;
-      });
-      if turn == 0 do set origin <- "http://127.0.0.1:18182"; fi
+      if request.pipeline_id == 1 do set origin <- "http://127.0.0.1:18182"; fi
     fi
 
     // The runtime copies end-to-end headers and drops hop-by-hop ones. These replace or add.
@@ -57,8 +51,12 @@ pub susp fnc main(): void {
   val server = http.listen("127.0.0.1", 18180, 1024, 16777216, 30000);
   val handler = http.handler("ReverseWorker").pooled(128);
   stdio.println(server.port);
+  // One accept loop sees every request, so it can alternate strictly. The worker reads pipeline_id.
+  let int turn = 0;
   loop {
     val request = await server.accept();
+    set turn <- 1 - turn;
+    request.set_route("reverse", turn, 0);
     handler.dispatch(take! request);
   }
 }

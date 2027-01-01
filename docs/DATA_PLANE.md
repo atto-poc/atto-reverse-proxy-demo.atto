@@ -17,7 +17,7 @@ Graal and Java compilers. Until a wire run on a backend is recorded here, treat 
 |---|---|
 | `/a/...` | `127.0.0.1:18181` |
 | `/b/...` | `127.0.0.1:18182` |
-| anything else | each worker alternates between the two |
+| anything else | the two in turn |
 
 It listens on `127.0.0.1:18180` with 128 pooled worker actors and keeps up to 64 connections open per
 origin. The source chooses the origin and the headers. The runtime copies the bytes, so no body byte becomes an
@@ -36,6 +36,6 @@ No TLS, HTTP/2, caching, health checks or configuration file. Keep it on loopbac
 
 ## Changing the code while it runs
 
-Every response carries `X-Proxy-Version`. A hot upgrade replaces the whole `ReverseWorker` actor and keeps
-its state, here the turn counter. A worker switches only when it has no receive running, so responses in
+Every response carries `X-Proxy-Version`. A hot upgrade replaces the whole `ReverseWorker` actor. The
+turn is kept by the accept loop, so balancing carries on. A worker switches only when it has no receive running, so responses in
 progress finish on the code that started them.
