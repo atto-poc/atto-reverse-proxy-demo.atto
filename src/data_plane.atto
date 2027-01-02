@@ -1,0 +1,62 @@
+// Reverse proxy data plane. This source picks the origin and the headers;
+// the runtime moves the body bytes, so none of them becomes a guest value.
+//
+// /a/... goes to origin A, /b/... to origin B, and anything else is balanced.
+// Each origin needs its own grant: --allow-net-connect=127.0.0.1:18181
+import namespace http as client from std.http;
+
+define actor ReverseWorker as
+  susp receive(ActorMail<String> mail): void {
+    val request = http.claim(mail.value);
+    val target = request.target;
+
+    let String origin = "http://127.0.0.1:18181";
+    if target.starts_with("/b/") do
+      set origin <- "http://127.0.0.1:18182";
+    elif !target.starts_with("/a/") do
+      if request.pipeline_id == 1 do set origin <- "http://127.0.0.1:18182"; fi
+    fi
+
+    // The runtime copies end-to-end headers and drops hop-by-hop ones. These replace or add.
+    val headers = Array.of(
+      Tuple.of("X-Forwarded-Host", request.header("Host")),
+      Tuple.of("X-Forwarded-Proto", "http"),
+      Tuple.of("Via", "1.1 atto"));
+
+    val opened = trap! await client.forward(borrow! request, request.method, origin + target, headers, 16777216);
+    if opened.is_err() do
+      if request.can_respond do await request.respond(502, "text/plain", "origin unavailable"); fi
+      return;
+    fi
+    val response = (take! opened).unwrap();
+
+    request.set_header("Via", "1.1 atto");
+    request.set_header("X-Proxy-Version", "1");
+    val sent = trap! await request.relay_response(take! response, 1073741824);
+    if sent.is_err() && request.can_respond do
+      await request.respond(502, "text/plain", "origin failed");
+    fi
+    return;
+  }
+end
+
+pub susp fnc main(): void {
+  // 64 connections and 1024 waiters per origin; 30 s idle, 10 min age, 30 s per request.
+  val a = client.configure_pool("http://127.0.0.1:18181", 64, 1024, 30000, 600000, 30000);
+  val b = client.configure_pool("http://127.0.0.1:18182", 64, 1024, 30000, 600000, 30000);
+  if a.is_err() || b.is_err() do
+    stdio.log("invalid origin pool configuration");
+    return;
+  fi
+  val server = http.listen("127.0.0.1", 18180, 1024, 16777216, 30000);
+  val handler = http.handler("ReverseWorker").pooled(128);
+  stdio.println(server.port);
+  // One accept loop sees every request, so it can alternate strictly. The worker reads pipeline_id.
+  let int turn = 0;
+  loop {
+    val request = await server.accept();
+    set turn <- 1 - turn;
+    request.set_route("reverse", turn, 0);
+    handler.dispatch(take! request);
+  }
+}
